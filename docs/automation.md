@@ -101,9 +101,12 @@ Controller's on-demand `/releases/v0.3.3/backup-controller.sh` URL. If the
 source checkout is absent, download the helper and `SHA256SUMS` from the same
 release source, verify the helper with `sha256sum -c`, then run it as root.
 
-The script archives `config/controller.json` and `data/controller-state.json`,
-extracts them to a temporary directory to check readability and equality, and
-generates a SHA-256 checksum. Store both files off-host and restrict access:
+The script snapshots `config/controller.json` and `data/controller-state.json`,
+archives them, checks the extracted files against the snapshot, and generates a
+SHA-256 checksum. Controller writes state using atomic replacement, so the
+snapshot captures a complete state generation without stopping the service.
+The config and state are copied separately, not as a single transactional pair;
+avoid changing configuration while a backup is running. Store both files off-host and restrict access:
 they contain keys and credentials. Restore is deliberately manual; test it on
 an isolated host before relying on a backup. Release binaries and the cache can
 be downloaded again and are not part of the backup.

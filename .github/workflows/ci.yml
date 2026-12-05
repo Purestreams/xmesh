@@ -241,6 +241,7 @@ jobs:
       - run: docker run --rm --mount "type=bind,source=$PWD,target=/src,readonly" -w /src golang:1.27.4-bookworm sh tests/install_systemd_distributions.sh
       - run: docker run --rm --mount "type=bind,source=$PWD,target=/src" -w /src golang:1.27.4-bookworm sh tests/install_gateway_ports.sh
       - run: sudo sh tests/install_docker_rollback.sh
+      - run: sudo sh tests/backup_controller.sh
       - run: sudo sh tests/controller_updater.sh
       - run: docker run --rm --mount "type=bind,source=$PWD,target=/src" -w /src golang:1.27.4-bookworm sh tests/controller_updater_install.sh
       - run: docker run --rm --mount "type=bind,source=$PWD,target=/src" -w /src golang:1.27.4-bookworm sh tests/install_updater.sh
