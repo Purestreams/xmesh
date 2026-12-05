@@ -145,6 +145,16 @@ port mapping with the default unprivileged service account.
 Use a target whose TLS certificate matches the configured name, and check its reachability
 from the Gateway. A chosen target can change behavior over time, so monitor Link readiness.
 
+Agent workers reconnect automatically with bounded backoff and jitter. The Gateway stops
+using a session after three consecutive failed probes and closes it after six, prompting
+the Agent to reconnect; this also terminates traffic on that session. Agent probes remain
+available when business stream capacity is exhausted, and capacity rejections are reported
+separately. An Agent or Gateway starting during a transient Controller outage retries its
+initial configuration; an explicit credential rejection is not bypassed. Configuration
+leases and revocation still close unauthorized sessions. Gateway Xray is supervised and
+restarted after unexpected process exit. Use multiple Links with distinct reachable entrance
+addresses for path redundancy; multiple connections on one Link use the same address.
+
 Legacy `wss://` Links remain supported via an external TLS service or CDN forwarded to the
 Gateway's loopback tunnel handler. Address, HTTP Host, and TLS server name are independent
 settings. Disable TLS verification only for a deliberately controlled test link.

@@ -93,7 +93,10 @@ func New(local runtimecfg.Config, logger *slog.Logger) *Runtime {
 func (r *Runtime) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := r.refresh(ctx); err != nil {
+	if err := nodeclient.RetryInitialConfig(ctx, r.refresh, r.logger); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return fmt.Errorf("initial controller config: %w", err)
 	}
 	var workers sync.WaitGroup
@@ -644,8 +647,12 @@ func (r *Runtime) acceptTunnel(w http.ResponseWriter, request *http.Request) {
 }
 
 func (r *Runtime) probeSession(entry *scheduler.Session) {
+	r.probeSessionWithTiming(entry, 10*time.Second, 5*time.Second, 6)
+}
+
+func (r *Runtime) probeSessionWithTiming(entry *scheduler.Session, interval, timeout time.Duration, maxFailures uint64) {
 	session := entry.SMux
-	ticker := time.NewTicker(10 * time.Second)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -656,7 +663,7 @@ func (r *Runtime) probeSession(entry *scheduler.Session) {
 		started := time.Now()
 		stream, err := session.OpenStream()
 		if err == nil {
-			_ = stream.SetDeadline(time.Now().Add(5 * time.Second))
+			_ = stream.SetDeadline(time.Now().Add(timeout))
 			err = protocol.WriteMessage(stream, protocol.Message{Type: protocol.TypePing, Version: protocol.Version})
 			if err == nil {
 				var response protocol.Message
@@ -667,7 +674,12 @@ func (r *Runtime) probeSession(entry *scheduler.Session) {
 			}
 			_ = stream.Close()
 		}
-		r.pool.UpdateProbe(entry, time.Since(started), err)
+		failures := r.pool.UpdateProbe(entry, time.Since(started), err)
+		if failures >= maxFailures {
+			r.logger.Warn("tunnel repeatedly failed health probes; closing for reconnect", "agent", entry.AgentID, "link", entry.LinkID, "session", entry.ID, "failures", failures, "error", err)
+			_ = session.Close()
+			return
+		}
 	}
 }
 
@@ -721,21 +733,33 @@ func (r *Runtime) openStream(agentID string, request protocol.Message) (net.Conn
 			continue
 		}
 		for _, link := range r.config.Links {
-			if link.AgentID == agentID && link.AttachmentID == grant.AttachmentID {
+			if link.Enabled && link.AgentID == agentID && link.AttachmentID == grant.AttachmentID {
 				allowed[link.ID] = true
 			}
 		}
 		break
 	}
 	r.mu.RUnlock()
-	lease, err := r.pool.AcquireLinks(agentID, allowed)
-	if err != nil {
-		return nil, nil, err
-	}
-	stream, err := lease.Session.SMux.OpenStream()
-	if err != nil {
+	var lease *scheduler.Lease
+	var stream *smux.Stream
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		lease, err = r.pool.AcquireLinks(agentID, allowed)
+		if err != nil {
+			return nil, nil, err
+		}
+		stream, err = lease.Session.SMux.OpenStream()
+		if err == nil {
+			break
+		}
 		lease.Release()
-		r.pool.SetReady(lease.Session.ID, false, err.Error())
+		r.pool.SetReady(lease.Session, false, err.Error())
+		// A session that cannot open a stream is unusable. Closing it also
+		// prompts its Agent worker to reconnect; retry only before sending any
+		// business request, so target operations are never duplicated.
+		_ = lease.Session.SMux.Close()
+	}
+	if err != nil {
 		return nil, nil, err
 	}
 	_ = stream.SetDeadline(time.Now().Add(20 * time.Second))

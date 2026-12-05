@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -49,6 +50,7 @@ type Runtime struct {
 	realityMu          sync.Mutex
 	realities          map[string]*realityCore
 	streamSlots        chan struct{}
+	handshakeSlots     chan struct{}
 	tcpConnections     atomic.Int64
 	udpAssociations    atomic.Int64
 	lastError          atomic.Value
@@ -70,7 +72,7 @@ func New(local runtimecfg.Config, logger *slog.Logger) *Runtime {
 	if limit <= 0 {
 		limit = 1024
 	}
-	return &Runtime{local: local, client: nodeclient.New(local.ControllerURL, local.Credential), logger: logger, workers: map[string]context.CancelFunc{}, activeStreams: map[*smux.Stream]*streamAuthorization{}, statuses: map[string]*linkRuntimeStatus{}, realities: map[string]*realityCore{}, streamSlots: make(chan struct{}, limit), authorizationUntil: time.Now().Add(nodeclient.ConfigLease), auditQueue: make(chan audit.Event, audit.QueueSize), auditDrops: map[auditDropKey]uint64{}}
+	return &Runtime{local: local, client: nodeclient.New(local.ControllerURL, local.Credential), logger: logger, workers: map[string]context.CancelFunc{}, activeStreams: map[*smux.Stream]*streamAuthorization{}, statuses: map[string]*linkRuntimeStatus{}, realities: map[string]*realityCore{}, streamSlots: make(chan struct{}, limit), handshakeSlots: make(chan struct{}, 128), authorizationUntil: time.Now().Add(nodeclient.ConfigLease), auditQueue: make(chan audit.Event, audit.QueueSize), auditDrops: map[auditDropKey]uint64{}}
 }
 
 // NewEmbedded runs the exit inside its owning Gateway, with the same physical
@@ -85,7 +87,10 @@ func NewEmbedded(local runtimecfg.Config, logger *slog.Logger) *Runtime {
 }
 
 func (r *Runtime) Run(ctx context.Context) error {
-	if err := r.refresh(ctx); err != nil {
+	if err := nodeclient.RetryInitialConfig(ctx, r.refresh, r.logger); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return fmt.Errorf("initial controller config: %w", err)
 	}
 	r.reconcile(ctx)
@@ -310,9 +315,10 @@ func (r *Runtime) linkLoop(ctx context.Context, key string, link controller.Agen
 		if ctx.Err() != nil {
 			return
 		}
-		r.updateStatus(link.ID, func(s *model.LinkStatus) { s.Online = false; s.Ready = false; s.LastError = errString(err) })
+		r.recordDisconnect(link.ID, err)
+		r.logger.Warn("agent tunnel disconnected; reconnecting", "link", link.ID, "worker", key, "error", err)
 		backoff = reconnectDelay(backoff, readyAt, time.Now())
-		timer := time.NewTimer(backoff)
+		timer := time.NewTimer(jitterReconnect(backoff))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -323,11 +329,25 @@ func (r *Runtime) linkLoop(ctx context.Context, key string, link controller.Agen
 	}
 }
 
+func (r *Runtime) recordDisconnect(linkID string, err error) {
+	r.updateStatus(linkID, func(s *model.LinkStatus) {
+		if s.Connections == 0 {
+			s.Online, s.Ready = false, false
+		}
+		s.LastError = errString(err)
+	})
+}
+
 func reconnectDelay(previous time.Duration, readyAt, now time.Time) time.Duration {
 	if !readyAt.IsZero() && now.Sub(readyAt) >= 30*time.Second {
 		return time.Second
 	}
 	return min(previous, 30*time.Second)
+}
+
+// Spread reconnects across workers and nodes after a shared outage.
+func jitterReconnect(delay time.Duration) time.Duration {
+	return time.Duration(float64(delay) * (0.8 + rand.Float64()*0.4))
 }
 
 func (r *Runtime) runSession(ctx context.Context, key string, link controller.AgentLinkConfig, generation uint64, onReady func()) error {
@@ -408,12 +428,12 @@ func (r *Runtime) runSession(ctx context.Context, key string, link controller.Ag
 		if err != nil {
 			return err
 		}
-		if r.acquireStreamSlot() {
+		select {
+		case r.handshakeSlots <- struct{}{}:
 			go func() {
-				defer r.releaseStreamSlot()
-				r.handleStream(ctx, link.ID, stream)
+				r.handleStreamWithHandshake(ctx, link.ID, stream, func() { <-r.handshakeSlots })
 			}()
-		} else {
+		default:
 			r.updateStatus(link.ID, func(s *model.LinkStatus) { s.QueueDrops++ })
 			_ = stream.Close()
 		}
@@ -432,7 +452,14 @@ func (r *Runtime) acquireStreamSlot() bool {
 func (r *Runtime) releaseStreamSlot() { <-r.streamSlots }
 
 func (r *Runtime) handleStream(ctx context.Context, linkID string, stream *smux.Stream) {
+	r.handleStreamWithHandshake(ctx, linkID, stream, func() {})
+}
+
+func (r *Runtime) handleStreamWithHandshake(ctx context.Context, linkID string, stream *smux.Stream, releaseHandshake func()) {
 	defer stream.Close()
+	var handshake sync.Once
+	release := func() { handshake.Do(releaseHandshake) }
+	defer release()
 	_ = stream.SetDeadline(time.Now().Add(20 * time.Second))
 	request, err := protocol.ReadMessage(stream)
 	if err != nil {
@@ -446,6 +473,13 @@ func (r *Runtime) handleStream(ctx context.Context, linkID string, stream *smux.
 		_ = protocol.WriteMessage(stream, protocol.Message{Type: protocol.TypePong, Version: protocol.Version, Success: true})
 		return
 	}
+	if !r.acquireStreamSlot() {
+		r.updateStatus(linkID, func(s *model.LinkStatus) { s.QueueDrops++ })
+		_ = protocol.WriteMessage(stream, protocol.Message{Type: protocol.TypeResponse, Version: protocol.Version, ErrorCode: "capacity", Error: "agent stream capacity reached"})
+		return
+	}
+	defer r.releaseStreamSlot()
+	release()
 	streamCtx, cancelStream := context.WithCancel(ctx)
 	defer cancelStream()
 	r.mu.Lock()

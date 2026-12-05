@@ -213,6 +213,7 @@ func TestReplacingSessionIgnoresStaleProbe(t *testing.T) {
 	pool.Add(current)
 	pool.UpdateProbe(old, time.Second, errors.New("old tunnel closed"))
 	pool.UpdateProbe(old, time.Second, nil)
+	pool.SetReady(old, false, "old stream failed")
 	state := pool.Snapshot()[0]
 	if state.ProbeTimeouts != 0 || state.LastError != "" || state.RTTMillis != 0 || !state.Ready {
 		t.Fatalf("stale probe changed the replacement: %+v", state)
@@ -220,5 +221,47 @@ func TestReplacingSessionIgnoresStaleProbe(t *testing.T) {
 	pool.UpdateProbe(current, 25*time.Millisecond, nil)
 	if state := pool.Snapshot()[0]; state.RTTMillis != 25 || !state.Ready {
 		t.Fatalf("current session probe was not applied: %+v", state)
+	}
+}
+
+func TestAcquireDistinguishesCapacityFromUnavailable(t *testing.T) {
+	smuxSession, closeSession := smuxPair(t)
+	defer closeSession()
+	pool := New()
+	pool.Add(&Session{ID: "one", AgentID: "agent", LinkID: "link", MaxStreams: 1, SMux: smuxSession, Ready: true})
+	lease, err := pool.Acquire("agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	_, err = pool.Acquire("agent")
+	if !errors.Is(err, ErrNoPath) || err.Error() != "no healthy path available: all healthy sessions at stream capacity" {
+		t.Fatalf("capacity was not identified: %v", err)
+	}
+	_, err = pool.AcquireLinks("agent", map[string]bool{"other": true})
+	if err != ErrNoPath {
+		t.Fatalf("foreign capacity affected route: %v", err)
+	}
+}
+
+func TestProbeRecoveryResetsConsecutiveFailures(t *testing.T) {
+	session, closeSession := smuxPair(t)
+	defer closeSession()
+	pool := New()
+	entry := &Session{ID: "one", AgentID: "agent", SMux: session, Ready: true}
+	pool.Add(entry)
+	for i := uint64(1); i <= 3; i++ {
+		if got := pool.UpdateProbe(entry, time.Second, errors.New("probe timeout")); got != i {
+			t.Fatalf("failure count=%d, want %d", got, i)
+		}
+	}
+	if pool.Snapshot()[0].Ready {
+		t.Fatal("three failures did not mark session unready")
+	}
+	if got := pool.UpdateProbe(entry, time.Millisecond, nil); got != 0 || !pool.Snapshot()[0].Ready {
+		t.Fatal("successful probe did not restore session")
+	}
+	if got := pool.UpdateProbe(entry, time.Second, errors.New("probe timeout")); got != 1 {
+		t.Fatalf("failure count did not reset: %d", got)
 	}
 }

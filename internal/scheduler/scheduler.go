@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -102,10 +103,13 @@ func (p *Pool) UpdatePolicy(linkID, agentID string, priority, weight, maxStreams
 	}
 }
 
-func (p *Pool) SetReady(id string, ready bool, err string) {
+func (p *Pool) SetReady(expected *Session, ready bool, err string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if session := p.sessions[id]; session != nil {
+	if expected == nil {
+		return
+	}
+	if session := p.sessions[expected.ID]; session == expected {
 		session.Ready, session.LastError = ready, err
 		if ready {
 			session.LastOK = time.Now()
@@ -113,15 +117,15 @@ func (p *Pool) SetReady(id string, ready bool, err string) {
 	}
 }
 
-func (p *Pool) UpdateProbe(expected *Session, rtt time.Duration, err error) {
+func (p *Pool) UpdateProbe(expected *Session, rtt time.Duration, err error) uint64 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if expected == nil {
-		return
+		return 0
 	}
 	session := p.sessions[expected.ID]
 	if session != expected {
-		return
+		return 0
 	}
 	if err != nil {
 		session.ProbeTimeouts++
@@ -129,7 +133,7 @@ func (p *Pool) UpdateProbe(expected *Session, rtt time.Duration, err error) {
 		if session.ProbeTimeouts >= 3 {
 			session.Ready = false
 		}
-		return
+		return session.ProbeTimeouts
 	}
 	measurement := float64(rtt.Microseconds()) / 1000
 	if session.RTTMillis == 0 {
@@ -141,6 +145,7 @@ func (p *Pool) UpdateProbe(expected *Session, rtt time.Duration, err error) {
 	session.Ready = true
 	session.LastError = ""
 	session.LastOK = time.Now()
+	return 0
 }
 
 type Lease struct {
@@ -166,9 +171,14 @@ func (p *Pool) AcquireLinks(agentID string, allowed map[string]bool) (*Lease, er
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	candidates := make([]*Session, 0)
+	atCapacity := false
 	priority := int(^uint(0) >> 1)
 	for _, session := range p.sessions {
-		if session.AgentID != agentID || (allowed != nil && !allowed[session.LinkID]) || !session.Ready || session.SMux == nil || session.SMux.IsClosed() || session.active >= session.MaxStreams {
+		if session.AgentID != agentID || (allowed != nil && !allowed[session.LinkID]) || !session.Ready || session.SMux == nil || session.SMux.IsClosed() {
+			continue
+		}
+		if session.active >= session.MaxStreams {
+			atCapacity = true
 			continue
 		}
 		if session.Priority < priority {
@@ -180,6 +190,9 @@ func (p *Pool) AcquireLinks(agentID string, allowed map[string]bool) (*Lease, er
 		}
 	}
 	if len(candidates) == 0 {
+		if atCapacity {
+			return nil, fmt.Errorf("%w: all healthy sessions at stream capacity", ErrNoPath)
+		}
 		return nil, ErrNoPath
 	}
 	now := time.Now()

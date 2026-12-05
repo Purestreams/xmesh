@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -28,6 +29,31 @@ func TestReconnectDelayRecoversAfterStableSession(t *testing.T) {
 				t.Fatalf("delay=%s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDisconnectKeepsOtherConnectionReady(t *testing.T) {
+	r := New(runtimecfg.Config{}, slog.Default())
+	r.statuses["link"] = &linkRuntimeStatus{LinkStatus: model.LinkStatus{LinkID: "link", Connections: 1, Online: true, Ready: true}}
+	r.recordDisconnect("link", errors.New("worker disconnected"))
+	status := r.statuses["link"].LinkStatus
+	if !status.Online || !status.Ready || status.Connections != 1 || status.LastError == "" {
+		t.Fatalf("one failed worker hid a healthy connection: %+v", status)
+	}
+	r.statuses["link"].Connections = 0
+	r.recordDisconnect("link", errors.New("last worker disconnected"))
+	status = r.statuses["link"].LinkStatus
+	if status.Online || status.Ready {
+		t.Fatalf("last failure left link ready: %+v", status)
+	}
+}
+
+func TestReconnectJitterStaysBounded(t *testing.T) {
+	for range 100 {
+		got := jitterReconnect(10 * time.Second)
+		if got < 8*time.Second || got > 12*time.Second {
+			t.Fatalf("unexpected jitter: %s", got)
+		}
 	}
 }
 
