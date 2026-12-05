@@ -27,7 +27,9 @@ func TestDockerUpgradeAndRollback(t *testing.T) {
 		fail, local        bool
 	}{
 		{"gateway_success", "gateway", "v2", false, false},
+		{"agent_success", "agent", "v2", false, false},
 		{"agent_rollback", "agent", "vbad", true, false},
+		{"gateway_rollback", "gateway", "vbad", true, false},
 		{"gateway_local_success", "gateway", "v2.0.0", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -146,6 +148,10 @@ esac
 				err = execute(ctx, c, task)
 			}
 			state, _ := os.ReadFile(stateFile)
+			identity, identityErr := os.ReadFile(filepath.Join(installDir, "config", "node.json"))
+			if identityErr != nil || string(identity) != `{"credential":"node"}` {
+				t.Fatalf("node identity changed: %q, %v", identity, identityErr)
+			}
 			if tc.fail {
 				if err == nil || string(state) != "old" || !strings.Contains(strings.Join(stages, ","), "rolled_back") {
 					t.Fatalf("rollback: err=%v state=%s stages=%v", err, state, stages)
@@ -265,7 +271,9 @@ func TestSystemdUpgradeAndRollback(t *testing.T) {
 		fail, local        bool
 	}{
 		{"agent_success", "agent", "v2", false, false},
+		{"gateway_success", "gateway", "v2", false, false},
 		{"gateway_rollback", "gateway", "vbad", true, false},
+		{"agent_rollback", "agent", "vbad", true, false},
 		{"agent_local_success", "agent", "v2.0.0", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -383,6 +391,10 @@ esac
 				err = execute(ctx, c, task)
 			}
 			got, _ := os.ReadFile(systemdXmeshPath)
+			identity, identityErr := os.ReadFile(systemdNodeConfigPath)
+			if identityErr != nil || string(identity) != `{"credential":"node"}` {
+				t.Fatalf("node identity changed: %q, %v", identity, identityErr)
+			}
 			if tc.fail {
 				if err == nil || !bytes.Equal(got, oldBinary) || !strings.Contains(strings.Join(stages, ","), "rolled_back") {
 					t.Fatalf("rollback: err=%v binary=%s stages=%v", err, got, stages)
@@ -407,7 +419,9 @@ func TestRealDockerComposeUpgradeAndRollback(t *testing.T) {
 		fail               bool
 	}{
 		{"gateway_success", "gateway", "v2", false},
+		{"agent_success", "agent", "v2", false},
 		{"agent_rollback", "agent", "vbad", true},
+		{"gateway_rollback", "gateway", "vbad", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -520,6 +534,10 @@ func TestRealDockerComposeUpgradeAndRollback(t *testing.T) {
 			task := model.UpgradeTask{ID: taskID, NodeID: "n", Role: model.Role(tc.role), FromVersion: "v1", TargetVersion: tc.target, Asset: "xmesh-" + tc.target + "-linux-amd64.tar.gz", SHA256: hex.EncodeToString(digest[:]), Mode: "docker", Arch: "amd64", Stage: "running", Attempt: 1, ExpiresAt: time.Now().Add(time.Hour)}
 			err = execute(ctx, c, task)
 			current, containerErr := composeContainer(ctx, installDir)
+			identity, identityErr := os.ReadFile(filepath.Join(installDir, "config", "node.json"))
+			if identityErr != nil || string(identity) != `{"credential":"node"}` {
+				t.Fatalf("node identity changed: %q, %v", identity, identityErr)
+			}
 			if tc.fail {
 				if err == nil || containerErr != nil || current == "" || !strings.Contains(strings.Join(stages, ","), "rolled_back") {
 					t.Fatalf("real rollback: err=%v container=%s containerErr=%v stages=%v", err, current, containerErr, stages)
