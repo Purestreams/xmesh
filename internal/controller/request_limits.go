@@ -22,6 +22,8 @@ func (s *Server) limitPublicRequests(next http.Handler) http.Handler {
 			group, rate, burst = "enroll", 1, 10
 		case strings.HasPrefix(r.URL.Path, "/api/v1/"):
 			group = "node"
+		case strings.HasPrefix(r.URL.Path, "/downloads/"):
+			group, rate, burst = "downloads", 5, 20
 		case strings.HasPrefix(r.URL.Path, "/subscription/"):
 			group, rate, burst = "subscription", 5, 20
 		default:
@@ -46,7 +48,12 @@ func (s *Server) limitPublicRequests(next http.Handler) http.Handler {
 				}
 			}
 		}
-		allowed := s.requestActive < 64 && (exists || len(s.requestSources) < 4096)
+		// Slow ZIP transfers must not exhaust the node and subscription slots.
+		active, limit := &s.requestActive, 64
+		if group == "downloads" {
+			active, limit = &s.downloadActive, 16
+		}
+		allowed := *active < limit && (exists || len(s.requestSources) < 4096)
 		if !exists {
 			bucket = requestBucket{tokens: burst, at: now}
 		}
@@ -55,7 +62,7 @@ func (s *Server) limitPublicRequests(next http.Handler) http.Handler {
 		allowed = allowed && bucket.tokens >= 1
 		if allowed {
 			bucket.tokens--
-			s.requestActive++
+			(*active)++
 		}
 		if exists || len(s.requestSources) < 4096 {
 			s.requestSources[key] = bucket
@@ -66,7 +73,7 @@ func (s *Server) limitPublicRequests(next http.Handler) http.Handler {
 			http.Error(w, "too many requests; retry later", http.StatusTooManyRequests)
 			return
 		}
-		defer func() { s.requestMu.Lock(); s.requestActive--; s.requestMu.Unlock() }()
+		defer func() { s.requestMu.Lock(); (*active)--; s.requestMu.Unlock() }()
 		next.ServeHTTP(w, r)
 	})
 }

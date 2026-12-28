@@ -987,3 +987,16 @@ dialog pre {
   .wizard-choices { grid-template-columns:1fr; }
   .subscription-row { flex-wrap:wrap; }
 }
+
+.directory-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.directory-tools input { flex: 1 1 230px; min-width: 0; }
+.directory-tools select { width: auto; }
+.directory-row { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(0, 2fr) auto; align-items: center; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
+.directory-row strong, .directory-row small { display: block; overflow-wrap: anywhere; }
+.directory-row small { color: var(--accent); }
+.directory-row input { width: 100%; min-width: 0; font-family: monospace; }
+.directory-row button { white-space: nowrap; }
+@media (max-width: 760px) {
+  .directory-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .directory-row input { grid-row: 2; grid-column: 1 / -1; }
+}

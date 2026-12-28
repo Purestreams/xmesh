@@ -1,4 +1,4 @@
-# Control center (v0.4.10)
+# Control center (v0.4.11)
 
 The Controller embeds its HTML, CSS and JavaScript; no frontend service, CDN or
 production Node.js runtime is required. Existing management POST endpoints and
@@ -146,6 +146,18 @@ values. Dates use the selected language and the browser's local time zone.
 Run `node --test tests/i18n.test.cjs` for locale and translation checks. For browser
 checks, start `TestPanelBrowserFixture` on port 18088 and `TestMonitorBrowserFixture`
 on port 18090, then run `node tests/i18n.browser.cjs` with Playwright on `NODE_PATH`.
+
+## Link directory and Windows client download
+
+Open **用户与订阅 → 全部链接** (`/#all-links`) to search and copy user subscriptions, available HY2 bundle links and the v2rayN Windows x64 ZIP link. Only administrators can view the directory. Anyone with the current ZIP link can download without signing in. The public monitor does not publish the link. The 24-letter
+filename changes at midnight Hong Kong time (UTC+8). Old links return 404.
+Forward `/downloads/` to the Controller without caching responses.
+
+The first request fetches the [official Windows x64 ZIP](https://github.com/2dust/v2rayN/releases/tag/7.25.6)
+and verifies its pinned SHA-256 before serving it. For offline installation,
+place the unchanged file at `<release_dir>/v2rayN/7.25.6/v2rayN-windows-64.zip`.
+When `release_dir` is unset, the Controller uses a `releases` directory next to
+the state file. Rotation reuses the verified archive and does not upgrade it.
 
 ## Anonymous network monitor
 

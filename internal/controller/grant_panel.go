@@ -16,7 +16,7 @@ func (s *Server) grantFragment(w http.ResponseWriter, r *http.Request) {
 		PublicURL: strings.TrimSuffix(s.cfg.PublicURL, "/"), SubscriptionCounts: subscriptionCounts(state, s.now())}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	for _, name := range []string{"grants", "subscription-links", "user-table"} {
+	for _, name := range []string{"grants", "subscription-links", "directory-rows", "user-table"} {
 		if err := s.templates.ExecuteTemplate(w, name, data); err != nil {
 			s.logger.Error("render access fragment", "template", name, "error", err)
 			return

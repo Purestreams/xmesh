@@ -41,6 +41,7 @@ const (
 var panelJS string
 
 type Server struct {
+	windows           windowsCache
 	auditMu           sync.Mutex
 	audits            *audit.Store
 	cfg               Config
@@ -60,6 +61,7 @@ type Server struct {
 	requestMu         sync.Mutex
 	requestSources    map[string]requestBucket
 	requestActive     int
+	downloadActive    int
 	requestSweepAt    time.Time
 }
 
@@ -105,7 +107,7 @@ func New(cfg Config, state *store.Store, logger *slog.Logger) (*Server, error) {
 		"insecureWSS": func(link model.Link) bool {
 			return strings.HasPrefix(strings.ToLower(link.URL), "wss://") && !link.TLSVerify
 		},
-	}).Parse(strings.Replace(panelTemplate, "</div></main>", upstreamPanelSection+monitorPanelSection+auditPanelSection+"</div></main>", 1) + grantTemplate + subscriptionLinksTemplate + userTableTemplate)
+	}).Parse(strings.Replace(panelTemplate, "</div></main>", upstreamPanelSection+monitorPanelSection+auditPanelSection+"</div></main>", 1) + grantTemplate + subscriptionLinksTemplate + directoryTemplate + userTableTemplate)
 	if err != nil {
 		return nil, fmt.Errorf("parse panel template: %w", err)
 	}
@@ -214,6 +216,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/controller/upgrade-latest", s.requireAdmin(s.csrf(s.requestControllerUpgrade)))
 	mux.HandleFunc("GET /releases/{version}/{asset}", s.releaseAsset)
 	mux.HandleFunc("HEAD /releases/{version}/{asset}", s.releaseAsset)
+	mux.HandleFunc("GET /downloads/{name}", s.downloadWindows)
 	mux.HandleFunc("GET /subscription/{token}", s.subscription)
 	mux.HandleFunc("POST /api/v1/enroll", s.enroll)
 	mux.HandleFunc("GET /api/v1/config", s.nodeConfig)
@@ -423,6 +426,7 @@ func (s *Server) panel(w http.ResponseWriter, r *http.Request) {
 		UpstreamList:        sortedUpstreams(state),
 		AttachmentList:      agentAttachments, ExternalAttachmentList: externalAttachments, LinkList: sortedLinks(state), GrantList: sortedGrants(state),
 		LinkSummary: summarizeLinks(state), LinkReports: sortedLinkReports(state), GrantSummary: summarizeGrants(state),
+		WindowsURL:         s.windowsURL(),
 		Release:            s.releaseStatus(),
 		Deployments:        deploymentStatuses(state),
 		Enrollments:        enrollmentStatuses(state, s.now()),
@@ -506,6 +510,8 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 		path := r.URL.Path
 		if strings.HasPrefix(path, "/subscription/") {
 			path = "/subscription/[redacted]"
+		} else if strings.HasPrefix(path, "/downloads/") {
+			path = "/downloads/[redacted]"
 		}
 		s.logger.Info("http request", "method", r.Method, "path", path, "duration", s.now().Sub(start))
 	})
@@ -574,6 +580,7 @@ type panelData struct {
 	LinkSummary            map[string]model.LinkStatus
 	LinkReports            []model.LinkStatus
 	GrantSummary           map[string]model.GrantStatus
+	WindowsURL             string
 	Release                releaseStatus
 	Deployments            []deploymentStatus
 	Enrollments            []enrollmentStatus

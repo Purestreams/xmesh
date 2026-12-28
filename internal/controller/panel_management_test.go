@@ -143,6 +143,9 @@ func TestGrantFragmentRequiresAdminAndMatchesHY2Authorization(t *testing.T) {
 			if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" || strings.Contains(response.Body.String(), "?format=hysteria2") != available {
 				t.Fatalf("fragment disagrees with access state: %d %s", response.Code, response.Body.String())
 			}
+			if strings.Contains(response.Body.String(), `data-kind="hy2"`) != available {
+				t.Fatal("link directory disagrees with HY2 access")
+			}
 			if dashboardRequest(t, server).Grants[0].HY2Available != available {
 				t.Fatal("live dashboard disagrees with downloadable access")
 			}

@@ -13,7 +13,7 @@ func TestPublicRequestLimitsBeforeAuthentication(t *testing.T) {
 		burst int
 	}{
 		{"/api/v1/enroll", 10}, {"/api/v1/updater/pair", 10}, {"/api/v1/config", 200},
-		{"/api/v1/status", 200}, {"/subscription/invalid", 20},
+		{"/api/v1/status", 200}, {"/subscription/invalid", 20}, {"/downloads/invalid.zip", 20},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			now := time.Now()
@@ -60,5 +60,17 @@ func TestStatusTextBounds(t *testing.T) {
 	report.Status.LastError = "TLS error: 证书无效\nplease retry"
 	if err := validateStatusText(report); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDownloadConcurrencyIsolated(t *testing.T) {
+	s := &Server{now: time.Now, downloadActive: 16}
+	h := s.limitPublicRequests(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
+	for path, want := range map[string]int{"/downloads/test.zip": 429, "/api/v1/config": 204, "/subscription/token": 204} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != want {
+			t.Fatalf("%s: got %d want %d", path, w.Code, want)
+		}
 	}
 }

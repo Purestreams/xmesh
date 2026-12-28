@@ -24,6 +24,37 @@ const fs = require('node:fs');
     const dashboard=()=>page.request.get(base+'/admin/dashboard').then(r=>r.json());
     const go=async(id)=>{await page.evaluate(id=>location.hash=id,id);await page.locator('#'+({network:'routes'}[id]||id)).waitFor({state:'visible'});};
 
+    await go('all-links');
+    const directory=page.locator('#all-links'), rows=directory.locator('.directory-row:visible');
+    assert.equal(await rows.count(),3);
+    assert.equal(await directory.locator('[data-kind="network"], option[value="network"], [data-copy^="reality://"]').count(),0);
+    const directoryOut=process.env.XMESH_PANEL_SCREENSHOTS || 'tmp/workspace-screenshots';
+    fs.mkdirSync(directoryOut,{recursive:true});
+    await directory.screenshot({path:directoryOut+'/links-desktop.png'});
+    await page.setViewportSize({width:390,height:844});
+    await directory.screenshot({path:directoryOut+'/links-mobile.png'});
+    await page.setViewportSize({width:1440,height:1000});
+    assert.equal(await page.locator('#user-workbench').isVisible(),false);
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedLink=value;}}}));
+    for(const row of await rows.all()){
+      await row.locator('button').click();
+      assert.equal(await page.evaluate(()=>window.copiedLink),await row.locator('input').inputValue());
+    }
+    await directory.locator('select').selectOption('subscription');
+    assert.equal(await rows.count(),2);
+    await directory.locator('input[type=search]').fill('Team');
+    assert.equal(await rows.count(),1);
+    const previous=await rows.locator('input').inputValue();
+    await post('/admin/users/u2/reset-subscription');
+    await refresh();
+    assert.notEqual(await rows.locator('input').inputValue(),previous);
+    assert.equal(await rows.locator('button').getAttribute('data-copy'),await rows.locator('input').inputValue());
+    await directory.locator('input[type=search]').fill('');
+    await directory.locator('select').selectOption('');
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await directory.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    await page.setViewportSize({width:1440,height:1000});
+    await page.evaluate(()=>delete navigator.clipboard);
     await go('network');
     assert.equal(await page.locator('section[data-page="network"]:visible').count(),1);
     await page.locator('#routes a[data-grant-route="r1"]').click();

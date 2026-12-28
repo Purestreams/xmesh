@@ -363,6 +363,22 @@ if (typeof document !== "undefined")
       updateAccessControls();
       renderUserContext();
     }
+    function filterDirectory() {
+      const query = $("#directory-search").value.trim().toLowerCase(), kind = $("#directory-kind").value;
+      const rows = $$("#all-links .directory-row");
+      let count = 0;
+      for (const row of rows) {
+        row.hidden = Boolean((kind && row.dataset.kind !== kind) ||
+          (query && !(row.textContent + " " + ($("input", row)?.value || "")).toLowerCase().includes(query)));
+        if (!row.hidden) count++;
+      }
+      $("#directory-count").textContent = count + " / " + rows.length;
+      $("#directory-empty").hidden = count > 0;
+    }
+    $("#directory-search").addEventListener("input", filterDirectory);
+    $("#directory-kind").addEventListener("change", filterDirectory);
+    filterDirectory();
+
     function reconcileSubscriptionLinks(doc, revision) {
       const incoming = $("#subscription-links", doc), target = $("#subscription-links");
       if (!incoming || !target || revision < (sectionRevisions.get("subscribe") || 0n)) return;
@@ -392,10 +408,16 @@ if (typeof document !== "undefined")
       // The same watermark protects both these links and their parent section.
       sectionRevisions.set("subscribe", revision);
       i18n.apply(target);
+      const directory = $("#directory-rows", doc);
+      if (directory) {
+        $("#directory-rows").replaceWith(document.importNode(directory, true));
+        i18n.apply($("#directory-rows"));
+        filterDirectory();
+      }
     }
     async function syncGrantStructure() {
       const structure = JSON.stringify([
-        data.users.map((u) => [u.id, u.name, u.notes, u.archived, u.enabled, u.subscription_version]),
+        data.users.map((u) => [u.id, u.name, u.notes, u.archived, u.enabled, u.subscription_version, u.publication]),
         data.routes.map((r) => [r.id, r.name, r.display_name, r.gateway_id, r.agent_id, r.upstream_id, r.enabled]),
         data.links.map((l) => [l.id, l.name, l.route_id]),
         data.grants.map((g) => [g.id, g.user_id, g.route_id, g.enabled, g.published, g.importable, g.hy2_available, g.access]),
@@ -892,7 +914,7 @@ if (typeof document !== "undefined")
       const page = names[target] ? target : section?.dataset.page || "overview";
       const active = section?.dataset.page === page && target !== page ? target : ({users:"users", network:"routes", deploy:"wizard", maintenance:"node-upgrades"}[page] || target);
       $$("section[data-page]").forEach((s) => {
-        s.hidden = s.dataset.page !== page || (!expandedWorkspace && page !== "overview" && s.id !== active && s.id !== "user-workbench");
+        s.hidden = (s.id === "user-workbench" && active === "all-links" && !expandedWorkspace) || s.dataset.page !== page || (!expandedWorkspace && page !== "overview" && s.id !== active && s.id !== "user-workbench");
       });
       renderSectionNav(page, active);
       $$(".sidebar a").forEach((a) => {
@@ -2619,6 +2641,13 @@ if (typeof document !== "undefined")
           return;
         }
         data = next;
+        const windowsURL = $("#windows-url");
+        if (windowsURL && next.windows_url && windowsURL.value !== next.windows_url) {
+          windowsURL.value = next.windows_url;
+          $("#windows-zip").href = next.windows_url;
+          $("#copy-windows").dataset.copy = next.windows_url;
+          filterDirectory();
+        }
         await syncGrantStructure();
         await syncManagementStructure();
         applyDeferredFormUpdates();
@@ -3004,6 +3033,9 @@ if (typeof document !== "undefined")
       }),
     );
     window.addEventListener("hashchange", navigate);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && !$("#all-links").hidden) refresh();
+    });
     i18n.apply();
     enhance();
     enhanceWorkspace();

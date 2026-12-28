@@ -129,6 +129,7 @@ type dashboardUser struct {
 	Publication         string `json:"publication"`
 }
 type dashboardData struct {
+	WindowsURL         string                        `json:"windows_url"`
 	ManagementRevision string                        `json:"management_revision"`
 	LinkReports        []model.LinkStatus            `json:"link_reports"`
 	Enrollments        []enrollmentStatus            `json:"enrollments"`
@@ -169,7 +170,7 @@ func (s *Server) panelState() model.State {
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	state := s.panelState()
 	impacts := nodeImpacts(state)
-	data := dashboardData{Enrollments: enrollmentStatuses(state, s.now()), At: s.now().UTC(), Revision: state.Revision, Nodes: []dashboardNode{}, Routes: []dashboardRoute{}, Links: []dashboardLink{}, Users: []dashboardUser{}, Grants: []dashboardGrant{}, History: map[string][]model.LinkSample{}, Usage: usageViews(state, s.now()), Operations: state.Operations, Upgrade: s.controllerUpgradeStatus(), UpgradeTasks: sortedUpgradeTasks(state), Updaters: updaterViews(state, s.now()), UpgradeBatches: state.UpgradeBatches}
+	data := dashboardData{WindowsURL: s.windowsURL(), Enrollments: enrollmentStatuses(state, s.now()), At: s.now().UTC(), Revision: state.Revision, Nodes: []dashboardNode{}, Routes: []dashboardRoute{}, Links: []dashboardLink{}, Users: []dashboardUser{}, Grants: []dashboardGrant{}, History: map[string][]model.LinkSample{}, Usage: usageViews(state, s.now()), Operations: state.Operations, Upgrade: s.controllerUpgradeStatus(), UpgradeTasks: sortedUpgradeTasks(state), Updaters: updaterViews(state, s.now()), UpgradeBatches: state.UpgradeBatches}
 	data.ManagementRevision = managementRevision(state)
 	data.LinkReports = sortedLinkReports(state)
 	for _, node := range sortedGateways(state) {
