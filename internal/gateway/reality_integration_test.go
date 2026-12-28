@@ -34,6 +34,21 @@ func TestRealityWildcardTunnelTCPAndUDP(t *testing.T) {
 	testRealityTunnelTCPAndUDP(t, "", false)
 }
 
+// Hold all four listeners until the last allocation so the OS cannot reuse
+// the SOCKS port for Xray's VMess listener in the same fixture.
+func realityTestAddresses(t *testing.T) (tunnel, socks, reality, vmess string) {
+	t.Helper()
+	for _, address := range []*string{&tunnel, &socks, &reality, &vmess} {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		*address = listener.Addr().String()
+	}
+	return
+}
+
 func testRealityTunnelTCPAndUDP(t *testing.T, backendHost string, checkInvalidShortID bool) {
 	t.Helper()
 	xray := os.Getenv("XMESH_TEST_XRAY")
@@ -48,7 +63,7 @@ func testRealityTunnelTCPAndUDP(t *testing.T, backendHost string, checkInvalidSh
 	target.Config.ErrorLog = log.New(io.Discard, "", 0)
 	target.StartTLS()
 	defer target.Close()
-	tunnelAddress, socksAddress, realityAddress := freeTCPAddress(t), freeTCPAddress(t), freeTCPAddress(t)
+	tunnelAddress, socksAddress, realityAddress, vmessAddress := realityTestAddresses(t)
 	_, tunnelPort, err := net.SplitHostPort(tunnelAddress)
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +71,7 @@ func testRealityTunnelTCPAndUDP(t *testing.T, backendHost string, checkInvalidSh
 	tunnelAddress = net.JoinHostPort(backendHost, tunnelPort)
 	link := model.Link{ID: "link-reality", AttachmentID: "node-reality", URL: "reality://" + realityAddress + "/tunnel", RealityUUID: "00000000-0000-4000-8000-000000000003", RealityShortID: "0123456789abcdef", Priority: 10, Weight: 1, Connections: 1, MaxStreams: 16, Enabled: true}
 	grant := model.Grant{ID: "grant-reality", AttachmentID: "node-reality", VMessUUID: "00000000-0000-4000-8000-000000000004", SOCKSUsername: "grant-reality", SOCKSPassword: "secret-password", Enabled: true}
-	gatewayConfig := controller.GatewayConfig{Gateway: model.Gateway{ID: "gateway-reality", Enabled: true, VMessPort: testPort(t, freeTCPAddress(t)), VMessPath: "/proxy", RealityTarget: target.Listener.Addr().String(), RealityName: "example.com", RealityPrivateKey: base64.RawURLEncoding.EncodeToString(key.Bytes())}, Links: []controller.GatewayLinkConfig{{Link: link, AgentID: "agent-reality", TunnelToken: "tunnel-secret"}}, Grants: []model.Grant{grant}}
+	gatewayConfig := controller.GatewayConfig{Gateway: model.Gateway{ID: "gateway-reality", Enabled: true, VMessPort: testPort(t, vmessAddress), VMessPath: "/proxy", RealityTarget: target.Listener.Addr().String(), RealityName: "example.com", RealityPrivateKey: base64.RawURLEncoding.EncodeToString(key.Bytes())}, Links: []controller.GatewayLinkConfig{{Link: link, AgentID: "agent-reality", TunnelToken: "tunnel-secret"}}, Grants: []model.Grant{grant}}
 	gatewayRuntime := New(runtimecfg.Config{NodeID: "gateway-reality", Gateway: runtimecfg.Gateway{SOCKSListen: socksAddress, TunnelListen: tunnelAddress, TunnelPath: "/tunnel", RealityListen: realityAddress, MaxUDPAssociations: 8}}, slog.Default())
 	gatewayRuntime.config = gatewayConfig
 	ctx, cancel := context.WithCancel(context.Background())
