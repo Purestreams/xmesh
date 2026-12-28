@@ -1,4 +1,4 @@
-FROM golang:1.27.4-bookworm
+FROM golang:1.27.5-bookworm
 COPY build/gateway-xray /build/gateway-xray
 RUN CGO_ENABLED=0 go -C /build/gateway-xray build -mod=readonly -trimpath -o /usr/local/bin/xray github.com/xtls/xray-core/main
 RUN curl --fail --location --retry 3 https://github.com/HyNetworks/hysteria/releases/download/app/v2.13.0/hysteria-linux-amd64 -o /usr/local/bin/hysteria \

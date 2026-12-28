@@ -35,7 +35,7 @@ and access controls at the proxy and allow only trusted administrators to reach 
 The Controller does not terminate TLS and business traffic never passes through it.
 
 Rebuild XMesh, `xmesh-updater` and the bundled Gateway Xray using the Go version pinned in
-`versions.env`. Go 1.27.4 includes the HTTP server fix and retains the eMudhra certificate
+`versions.env`. Go 1.27.5 includes the HTTP server fix and retains the eMudhra certificate
 update. The Gateway Xray build uses the source and patched dependency versions locked in
 `build/gateway-xray/go.mod` and verified by `go.sum`. Update host CA certificates as well.
 Changing source pins or the host Go installation does not patch previously built executables.
